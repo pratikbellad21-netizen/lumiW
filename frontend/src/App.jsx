@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Routes, Route, NavLink, Link, useNavigate, useParams } from 'react-router-dom';
 import { io } from 'socket.io-client';
-import { api } from './lib/api';
+import { api, SOCKET_URL, mediaUrl } from './lib/api';
 import City from './components/City';
 import {
   Settings as Gear,
@@ -171,7 +171,7 @@ function App() {
     refresh(true);
     api.get('/technicians').then(r => { if (Array.isArray(r.data) && r.data.length) setTechnicians(r.data); }).catch(() => {});
 
-    const s = io();
+    const s = io(SOCKET_URL);
     s.on('sensor-update', payload => {
       if (payload?.telemetry) applyTelemetry(payload.telemetry);
       refresh(false);
@@ -946,7 +946,7 @@ function Track({ technicians = DEFAULT_TECHNICIANS }) {
   }, [params.id]);
 
   useEffect(() => {
-    const s = io();
+    const s = io(SOCKET_URL);
     s.on('complaint-updated', updated => {
       if (updated?.id && updated.id === (data?.complaint?.id || id.trim())) {
         fetchComplaint(updated.id);
@@ -1024,9 +1024,9 @@ function Track({ technicians = DEFAULT_TECHNICIANS }) {
           {c.photo_path && (
             <div style={{ margin: '14px 0' }}>
               <div className="muted" style={{ fontSize: 13, marginBottom: 6 }}>Reported photo</div>
-              <a href={c.photo_path} target="_blank" rel="noreferrer">
+              <a href={mediaUrl(c.photo_path)} target="_blank" rel="noreferrer">
                 <img
-                  src={c.photo_path}
+                  src={mediaUrl(c.photo_path)}
                   alt={`Complaint ${c.id}`}
                   style={{ maxWidth: '100%', maxHeight: 320, borderRadius: 12, border: '1px solid #344a63', display: 'block' }}
                 />
@@ -1037,9 +1037,9 @@ function Track({ technicians = DEFAULT_TECHNICIANS }) {
           {c.resolved_photo_path && (
             <div style={{ margin: '14px 0' }}>
               <div className="muted" style={{ fontSize: 13, marginBottom: 6 }}>Technician repair proof photo</div>
-              <a href={c.resolved_photo_path} target="_blank" rel="noreferrer">
+              <a href={mediaUrl(c.resolved_photo_path)} target="_blank" rel="noreferrer">
                 <img
-                  src={c.resolved_photo_path}
+                  src={mediaUrl(c.resolved_photo_path)}
                   alt={`Repair proof for ${c.id}`}
                   style={{ maxWidth: '100%', maxHeight: 320, borderRadius: 12, border: '1px solid #22c55e', display: 'block' }}
                 />
@@ -1198,7 +1198,7 @@ function Admin({ stats, technicians = DEFAULT_TECHNICIANS, refresh }) {
                         style={{ background: 'none', border: 0, padding: 0 }}
                       >
                         <img
-                          src={r.photo_path}
+                          src={mediaUrl(r.photo_path)}
                           alt="Complaint"
                           style={{ width: 46, height: 46, objectFit: 'cover', borderRadius: 8, border: '1px solid #344a63', display: 'block' }}
                         />
@@ -1250,10 +1250,10 @@ function Admin({ stats, technicians = DEFAULT_TECHNICIANS, refresh }) {
             <div style={{ margin: '12px 0 16px' }}>
               <div className="row" style={{ justifyContent: 'space-between', marginBottom: 6 }}>
                 <span className="muted" style={{ fontSize: 13 }}>Citizen-submitted photo</span>
-                <a href={detail.photo_path} target="_blank" rel="noreferrer" style={{ fontSize: 13 }}>Open full image</a>
+                <a href={mediaUrl(detail.photo_path)} target="_blank" rel="noreferrer" style={{ fontSize: 13 }}>Open full image</a>
               </div>
               <img
-                src={detail.photo_path}
+                src={mediaUrl(detail.photo_path)}
                 alt={`Evidence for ${detail.id}`}
                 style={{ maxWidth: '100%', maxHeight: 360, borderRadius: 12, border: '1px solid #344a63', display: 'block' }}
               />
@@ -1263,7 +1263,7 @@ function Admin({ stats, technicians = DEFAULT_TECHNICIANS, refresh }) {
             <div style={{ margin: '12px 0 16px' }}>
               <div className="muted" style={{ fontSize: 13, marginBottom: 6 }}>Repair proof photo</div>
               <img
-                src={detail.resolved_photo_path}
+                src={mediaUrl(detail.resolved_photo_path)}
                 alt={`Repair proof for ${detail.id}`}
                 style={{ maxWidth: '100%', maxHeight: 280, borderRadius: 12, border: '1px solid #22c55e', display: 'block' }}
               />
