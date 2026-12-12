@@ -1,5 +1,5 @@
 /*
-  SMART STREETLIGHT WITH FLAME/GAS SAFETY & CLOUD SYNC - ESP32
+  SMART STREETLIGHT WITH FLAME/GAS SAFETY & CLOUD SYNC - ESP32 (ONE-WAY)
   ------------------------------------------------------------
   Parts : ESP32, 3x LDR (+3x 10k), MQ / Flame sensor (analog AO),
           2x street LEDs, 1x red alert LED, buzzer, 16x2 I2C LCD
@@ -66,9 +66,6 @@ bool gasAlarm = false;
 bool fault1 = false, fault2 = false;
 bool staticIP = true;
 
-// Two-way control: 0 = AUTO (LDR), 1 = FORCE ON, 2 = FORCE OFF
-int mode1 = 0, mode2 = 0;
-
 unsigned long lastLcd = 0, lastBeep = 0, lastSensor = 0, lastCloud = 0;
 bool beepState = false;
 int lcdPage = 0;
@@ -127,16 +124,6 @@ canvas{width:100%;height:170px;display:block}
 .row .t{color:var(--muted);min-width:78px}
 .sysgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;font-size:13px}
 .sysgrid span{color:var(--muted);display:block;font-size:11px}
-.ctl{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:12px;flex-wrap:wrap}
-.ctl b{font-size:13px}
-.seg{display:flex;border:1px solid var(--line);border-radius:8px;overflow:hidden}
-.seg button{background:var(--panel2);color:var(--muted);border:0;padding:8px 12px;font-size:12px;
-  font-weight:700;cursor:pointer;border-right:1px solid var(--line)}
-.seg button:last-child{border:0}
-.seg button:hover{color:var(--text)}
-.seg button.act{background:var(--blue);color:#06121f}
-.seg button.act.fon{background:var(--green)}
-.seg button.act.foff{background:var(--red);color:#fff}
 footer{text-align:center;padding:18px;color:var(--muted);font-size:12px;border-top:1px solid var(--line)}
 </style>
 </head>
@@ -192,22 +179,6 @@ footer{text-align:center;padding:18px;color:var(--muted);font-size:12px;border-t
     <div class="sub" style="margin-top:12px">Triggered automatically on flame detection</div>
   </div>
   <div class="card">
-    <h3>Manual Control</h3>
-    <div class="ctl"><b>SL-001</b>
-      <div class="seg" id="seg1">
-        <button data-m="auto" onclick="setMode(1,'auto')">AUTO</button>
-        <button data-m="on" class="fon" onclick="setMode(1,'on')">FORCE ON</button>
-        <button data-m="off" class="foff" onclick="setMode(1,'off')">FORCE OFF</button>
-      </div></div>
-    <div class="ctl"><b>SL-002</b>
-      <div class="seg" id="seg2">
-        <button data-m="auto" onclick="setMode(2,'auto')">AUTO</button>
-        <button data-m="on" class="fon" onclick="setMode(2,'on')">FORCE ON</button>
-        <button data-m="off" class="foff" onclick="setMode(2,'off')">FORCE OFF</button>
-      </div></div>
-    <div class="sub">Flame alarm always overrides manual ON for safety.</div>
-  </div>
-  <div class="card">
     <h3>System Info</h3>
     <div class="sysgrid">
       <div><span>IP Address</span><b id="ip">--</b></div>
@@ -259,23 +230,6 @@ function draw(id,arr,color){
   x.globalAlpha=.12;x.fillStyle=color;x.fill();x.globalAlpha=1;
 }
 
-const MODES=['auto','on','off'];
-async function setMode(lamp,mode){
-  try{
-    const r=await fetch('/control?lamp='+lamp+'&mode='+mode,{cache:'no-store'});
-    const j=await r.json();
-    if(j.ok){
-      logEvent('SL-00'+lamp+' set to '+(mode==='auto'?'AUTO (LDR)':'FORCE '+mode.toUpperCase()),'warn');
-      if(j.gasOverride&&mode==='on')logEvent('Flame alarm active - lamp stays OFF','bad');
-      update();
-    }
-  }catch(e){logEvent('Control command failed','bad');}
-}
-function markSeg(id,m){
-  document.querySelectorAll('#'+id+' button').forEach(b=>{
-    b.classList.toggle('act',b.dataset.m===MODES[m]);
-  });
-}
 function pill(el,txt,cls){el.textContent=txt;el.className='pill '+cls;}
 function fmtUp(s){const h=Math.floor(s/3600),m=Math.floor(s%3600/60);return h+'h '+m+'m '+(s%60)+'s';}
 
@@ -303,7 +257,6 @@ async function update(){
     let a=hs(d.fault1,d.led1),b=hs(d.fault2,d.led2);
     pill($('h1'),a[0],a[1]);pill($('h2'),b[0],b[1]);
 
-    markSeg('seg1',d.mode1);markSeg('seg2',d.mode2);
     pill($('redled'),d.alarm?'RED LED ON':'RED LED OFF',d.alarm?'bad':'off');
     pill($('buzz'),d.alarm?'BUZZER ON':'BUZZER OFF',d.alarm?'bad':'off');
 
@@ -366,8 +319,6 @@ String buildDataJson() {
   j += "\"darkness\":" + String(darkness ? "true" : "false") + ",";
   j += "\"alarm\":" + String(gasAlarm ? "true" : "false") + ",";
   j += "\"warmup\":" + String(warmingUp() ? "true" : "false") + ",";
-  j += "\"mode1\":" + String(mode1) + ",";
-  j += "\"mode2\":" + String(mode2) + ",";
   j += "\"fault1\":" + String(fault1 ? "true" : "false") + ",";
   j += "\"fault2\":" + String(fault2 ? "true" : "false") + ",";
   j += "\"rssi\":" + String(WiFi.RSSI()) + ",";
@@ -377,46 +328,13 @@ String buildDataJson() {
   return j;
 }
 
-void applyLampOutputs() {
-  if (gasAlarm) {
-    led1Status = false;
-    led2Status = false;
-  } else {
-    led1Status = (mode1 == 1) ? true : (mode1 == 2) ? false : darkness;
-    led2Status = (mode2 == 1) ? true : (mode2 == 2) ? false : darkness;
-  }
-  digitalWrite(LED1, led1Status);
-  digitalWrite(LED2, led2Status);
-  fault1 = led1Status && feedback1 > FEEDBACK_FAULT;
-  fault2 = led2Status && feedback2 > FEEDBACK_FAULT;
-  digitalWrite(RED_LED, gasAlarm ? HIGH : LOW);
-}
-
-int parseCmdMode(const String& body, const char* key) {
-  int idx = body.indexOf(key);
-  if (idx < 0) return -1;
-  int start = idx + strlen(key);
-  while (start < (int)body.length() && body[start] == ' ') start++;
-  if (start < (int)body.length() && body[start] == '-') return -1;
-  int val = body.substring(start).toInt();
-  return (val >= 0 && val <= 2) ? val : -1;
-}
-
 void pushToCloud() {
   if (WiFi.status() != WL_CONNECTED) return;
   HTTPClient http;
   http.setTimeout(2500);
   if (!http.begin(cloudClient, CLOUD_URL)) return;
   http.addHeader("Content-Type", "application/json");
-  int code = http.POST(buildDataJson());
-  if (code == 200) {
-    String resp = http.getString();
-    int m1 = parseCmdMode(resp, "\"setMode1\":");
-    int m2 = parseCmdMode(resp, "\"setMode2\":");
-    if (m1 >= 0) mode1 = m1;
-    if (m2 >= 0) mode2 = m2;
-    if (m1 >= 0 || m2 >= 0) applyLampOutputs();
-  }
+  http.POST(buildDataJson());
   http.end();
 }
 
@@ -428,44 +346,6 @@ void handleData() {
   server.sendHeader("Cache-Control", "no-store");
   server.sendHeader("Access-Control-Allow-Origin", "*");
   server.send(200, "application/json", buildDataJson());
-}
-
-void handleControl() {
-  server.sendHeader("Access-Control-Allow-Origin", "*");
-  server.sendHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
-  server.sendHeader("Access-Control-Allow-Headers", "Content-Type");
-
-  if (server.method() == HTTP_OPTIONS) {
-    server.send(204);
-    return;
-  }
-
-  String lamp = server.arg("lamp");
-  String m    = server.arg("mode");
-  m.toLowerCase();
-
-  int newMode;
-  if (m == "auto")                         newMode = 0;
-  else if (m == "on"  || m == "force_on")  newMode = 1;
-  else if (m == "off" || m == "force_off") newMode = 2;
-  else {
-    server.send(400, "application/json", "{\"ok\":false,\"error\":\"mode must be auto|on|off\"}");
-    return;
-  }
-
-  if (lamp == "1" || lamp == "sl-001")      mode1 = newMode;
-  else if (lamp == "2" || lamp == "sl-002") mode2 = newMode;
-  else if (lamp == "all")                   { mode1 = newMode; mode2 = newMode; }
-  else {
-    server.send(400, "application/json", "{\"ok\":false,\"error\":\"lamp must be 1|2|all\"}");
-    return;
-  }
-
-  applyLampOutputs();
-  String r = "{\"ok\":true,\"mode1\":" + String(mode1) + ",\"mode2\":" + String(mode2) +
-             ",\"gasOverride\":" + String(gasAlarm ? "true" : "false") + "}";
-  server.send(200, "application/json", r);
-  Serial.println("Control: lamp=" + lamp + " mode=" + m);
 }
 
 int readAvg(int pin) {
@@ -570,7 +450,6 @@ void setup() {
 
   server.on("/", handleRoot);
   server.on("/data", handleData);
-  server.on("/control", HTTP_ANY, handleControl);
   server.begin();
 
   lcd.clear();
@@ -601,10 +480,22 @@ void loop() {
       else if (gasValue < GAS_ALARM_OFF) gasAlarm = false;
     }
 
-    applyLampOutputs();
+    if (gasAlarm) {
+      led1Status = false;
+      led2Status = false;
+    } else {
+      led1Status = darkness;
+      led2Status = darkness;
+    }
+    digitalWrite(LED1, led1Status);
+    digitalWrite(LED2, led2Status);
+
+    fault1 = led1Status && feedback1 > FEEDBACK_FAULT;
+    fault2 = led2Status && feedback2 > FEEDBACK_FAULT;
+    digitalWrite(RED_LED, gasAlarm ? HIGH : LOW);
   }
 
-  // ---- push live telemetry & receive cloud Two-Way Control every 1.5 s ----
+  // ---- push live telemetry to Render every 1.5 s ----
   if (millis() - lastCloud >= 1500) {
     lastCloud = millis();
     pushToCloud();

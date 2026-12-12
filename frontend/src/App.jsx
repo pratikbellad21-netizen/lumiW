@@ -271,7 +271,6 @@ function App() {
                 stats={stats}
                 technicians={technicians}
                 device={device}
-                telemetry={telemetry}
                 refresh={() => refresh(true)}
                 onOpenSettings={() => setDeviceOpen(true)}
                 onOpenDashboard={() => navigate('/dashboard')}
@@ -338,20 +337,24 @@ function IpConnectBar({ device, refresh, onConnected, compact = false }) {
     }
     setBusy(true);
     try {
-      await api.post('/settings', {
+      const saveRes = await api.post('/settings', {
         esp32_ip: ip,
         esp32_port: port,
         demo_mode: 'false',
         connection_mode: 'poll',
-        poll_interval: device.poll_interval || '1'
+        poll_interval: '1'
       });
       setIpInput(ip);
       setPortInput(port);
-      try {
-        const testRes = await api.post('/esp32/test', { ip, port });
-        setStatusMsg(`Connected to ${ip}:${port} (${testRes.data.sample_lights} LEDs synced).`);
-      } catch (testErr) {
-        setStatusMsg(`Saved IP ${ip}:${port}. Polling started (device check: ${testErr.response?.data?.message || 'waiting for /data'}).`);
+      if (saveRes.data?.settings?.device_status === 'connected') {
+        setStatusMsg(`Connected & synced with ${ip}:${port}.`);
+      } else {
+        try {
+          const testRes = await api.post('/esp32/test', { ip, port });
+          setStatusMsg(`Connected to ${ip}:${port} (${testRes.data.sample_lights} LEDs synced).`);
+        } catch (testErr) {
+          setStatusMsg(`Saved IP ${ip}:${port}. Waiting for ESP32 /data (${testErr.response?.data?.message || 'unreachable from server'}).`);
+        }
       }
       await refresh();
       if (onConnected) onConnected();
@@ -566,9 +569,7 @@ function LedSyncPanel({ lights = [], telemetry = null, device = {}, onPick }) {
                   <Lightbulb size={22} color={st.color} fill={st.label === 'OFF' || st.label === 'FLAME SHUTOFF' || st.label === 'LAMP FAULT' ? 'none' : st.color} />
                   <div>
                     <div style={{ fontWeight: 800, fontSize: 17 }}>Streetlight {idx + 1} ({light.id})</div>
-                    <div className="muted" style={{ fontSize: 12 }}>
-                      Hardware LED {idx + 1} · Mode: {((idx === 0 ? telemetry?.mode1 : telemetry?.mode2) === 1) ? 'MANUAL ON' : ((idx === 0 ? telemetry?.mode1 : telemetry?.mode2) === 2) ? 'MANUAL OFF' : 'AUTO'}
-                    </div>
+                    <div className="muted" style={{ fontSize: 12 }}>Hardware LED {idx + 1} · Feedback LDR {idx + 1}</div>
                   </div>
                 </div>
                 <span
@@ -1078,7 +1079,7 @@ function Track({ technicians = DEFAULT_TECHNICIANS }) {
   );
 }
 
-function Admin({ stats, technicians = DEFAULT_TECHNICIANS, device = {}, telemetry = null, refresh, onOpenSettings, onOpenDashboard }) {
+function Admin({ stats, technicians = DEFAULT_TECHNICIANS, device = {}, refresh, onOpenSettings, onOpenDashboard }) {
   const [logged, setLogged] = useState(!!localStorage.getItem('lw_token'));
   const [user, setUser] = useState('admin');
   const [pass, setPass] = useState('');
@@ -1091,30 +1092,6 @@ function Admin({ stats, technicians = DEFAULT_TECHNICIANS, device = {}, telemetr
   const [resolvedPhoto, setResolvedPhoto] = useState(null);
   const [analytics, setAnalytics] = useState(false);
   const [err, setErr] = useState('');
-  const [controlMsg, setControlMsg] = useState('');
-  const [controlBusy, setControlBusy] = useState(false);
-
-  async function sendControl(lamp, mode) {
-    setControlBusy(true);
-    setControlMsg('');
-    try {
-      const r = await api.post('/esp32/control', { lamp, mode });
-      const label = lamp === 'all' ? 'All streetlights' : `SL-00${lamp}`;
-      const mLabel = mode === 'auto' ? 'AUTO (LDR)' : `FORCE ${mode.toUpperCase()}`;
-      setControlMsg(
-        r.data?.gasOverride && mode === 'on'
-          ? `${label} set to ${mLabel} — flame safety alarm is active, so lights stay OFF.`
-          : r.data?.queued
-            ? `${label} set to ${mLabel} (syncing to ESP32 on next push).`
-            : `${label} set to ${mLabel}.`
-      );
-      await refresh();
-    } catch (e) {
-      setControlMsg(e.response?.data?.message || 'Control command failed.');
-    } finally {
-      setControlBusy(false);
-    }
-  }
 
   const load = () => api.get('/complaints', filter ? { params: { status: filter } } : {}).then(r => setRows(r.data));
   useEffect(() => {
@@ -1198,59 +1175,6 @@ function Admin({ stats, technicians = DEFAULT_TECHNICIANS, device = {}, telemetr
       </div>
 
       <IpConnectBar device={device} refresh={refresh} onConnected={onOpenDashboard} compact />
-
-      <div className="panel" style={{ marginBottom: 16 }}>
-        <div className="row" style={{ justifyContent: 'space-between', marginBottom: 12 }}>
-          <div>
-            <h2 style={{ marginBottom: 4 }}>Two-Way Manual Control (ESP32)</h2>
-            <div className="muted" style={{ fontSize: 12 }}>
-              Override streetlights remotely or return to AUTO (LDR). High flame concentration always forces lights OFF for safety.
-            </div>
-          </div>
-          <div className="row">
-            <button className="btn secondary" disabled={controlBusy} onClick={() => sendControl('all', 'auto')}>ALL AUTO</button>
-            <button className="btn secondary" disabled={controlBusy} onClick={() => sendControl('all', 'on')}>ALL ON</button>
-            <button className="btn secondary" disabled={controlBusy} onClick={() => sendControl('all', 'off')}>ALL OFF</button>
-          </div>
-        </div>
-        <div className="grid" style={{ gridTemplateColumns: 'repeat(auto-fit,minmax(260px,1fr))' }}>
-          {[
-            { lamp: '1', id: 'SL-001', activeMode: telemetry?.mode1 ?? 0, ledOn: telemetry?.led1 },
-            { lamp: '2', id: 'SL-002', activeMode: telemetry?.mode2 ?? 0, ledOn: telemetry?.led2 }
-          ].map(item => (
-            <div key={item.id} className="panel" style={{ background: '#0b1628' }}>
-              <div className="row" style={{ justifyContent: 'space-between', marginBottom: 10 }}>
-                <strong>Streetlight {item.lamp} ({item.id})</strong>
-                <span className="badge" style={{ color: item.ledOn ? '#4ade80' : '#94a3b8' }}>
-                  {item.ledOn ? 'LED ON' : 'LED OFF'}
-                </span>
-              </div>
-              <div className="row">
-                {[
-                  { key: 'auto', num: 0, label: 'AUTO (LDR)', bg: '#38bdf8', fg: '#06121f' },
-                  { key: 'on', num: 1, label: 'FORCE ON', bg: '#22c55e', fg: '#052e16' },
-                  { key: 'off', num: 2, label: 'FORCE OFF', bg: '#ef4444', fg: '#ffffff' }
-                ].map(opt => {
-                  const active = item.activeMode === opt.num;
-                  return (
-                    <button
-                      key={opt.key}
-                      type="button"
-                      disabled={controlBusy}
-                      onClick={() => sendControl(item.lamp, opt.key)}
-                      className={`btn ${active ? '' : 'secondary'}`}
-                      style={active ? { background: opt.bg, color: opt.fg, flex: 1 } : { flex: 1 }}
-                    >
-                      {opt.label}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          ))}
-        </div>
-        {controlMsg && <div className="muted" style={{ marginTop: 10, fontSize: 13 }}>{controlMsg}</div>}
-      </div>
 
       <div className="grid" style={{ gridTemplateColumns: 'repeat(auto-fit,minmax(150px,1fr))' }}>
         <Stat label="Total reports" value={rows.length} />

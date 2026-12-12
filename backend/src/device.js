@@ -6,8 +6,6 @@ let pollTimer = null;
 const faultSince = new Map();
 let latestTelemetry = null;
 let lastGasAlarm = false;
-const demoModes = { 1: 0, 2: 0 };
-const pendingControl = { 1: null, 2: null };
 let lastIngestAt = 0;
 
 export const setIO = io => { ioRef = io; };
@@ -140,8 +138,6 @@ export function normalizePayload(payload) {
       darkness: isDark,
       alarm,
       warmup,
-      mode1: toFinite(payload.mode1, 0),
-      mode2: toFinite(payload.mode2, 0),
       fault1: toBool(payload.fault1),
       fault2: toBool(payload.fault2),
       rssi: payload.rssi !== undefined ? toFinite(payload.rssi, null) : null,
@@ -369,93 +365,30 @@ export function ingestPayload(payload) {
   }
   emit('device-status', { status: 'connected', mode: 'push' });
 
-  const setMode1 = pendingControl[1] !== null ? pendingControl[1] : -1;
-  const setMode2 = pendingControl[2] !== null ? pendingControl[2] : -1;
-  pendingControl[1] = null;
-  pendingControl[2] = null;
-
-  return { ok: true, processed: lights.length, setMode1, setMode2 };
+  return { ok: true, processed: lights.length };
 }
 
-export function getCommands() {
-  return {
-    mode1: pendingControl[1] !== null ? pendingControl[1] : -1,
-    mode2: pendingControl[2] !== null ? pendingControl[2] : -1
-  };
-}
-
-export function startPolling() {
+export async function startPolling() {
   if (pollTimer) clearInterval(pollTimer);
   pollTimer = setInterval(poll, Math.max(1, Number(setting('poll_interval') || 1)) * 1000);
-  poll();
-}
-
-export async function controlDevice(lamp, mode) {
-  const cleanLamp = String(lamp || '').toLowerCase();
-  const cleanMode = String(mode || '').toLowerCase();
-  if (!['1', '2', 'all', 'sl-001', 'sl-002'].includes(cleanLamp)) {
-    throw new Error('lamp must be 1, 2, or all');
-  }
-  if (!['auto', 'on', 'off', 'force_on', 'force_off'].includes(cleanMode)) {
-    throw new Error('mode must be auto, on, or off');
-  }
-  const normMode = cleanMode === 'force_on' ? 'on' : cleanMode === 'force_off' ? 'off' : cleanMode;
-  const modeNum = normMode === 'on' ? 1 : normMode === 'off' ? 2 : 0;
-
-  if (setting('demo_mode') === 'true') {
-    if (cleanLamp === '1' || cleanLamp === 'sl-001' || cleanLamp === 'all') demoModes[1] = modeNum;
-    if (cleanLamp === '2' || cleanLamp === 'sl-002' || cleanLamp === 'all') demoModes[2] = modeNum;
-    runDemoTick();
-    return { ok: true, mode1: demoModes[1], mode2: demoModes[2], gasOverride: false, demo: true };
-  }
-
-  if (setting('connection_mode') === 'push') {
-    if (cleanLamp === '1' || cleanLamp === 'sl-001' || cleanLamp === 'all') pendingControl[1] = modeNum;
-    if (cleanLamp === '2' || cleanLamp === 'sl-002' || cleanLamp === 'all') pendingControl[2] = modeNum;
-    if (latestTelemetry) {
-      if (pendingControl[1] !== null) latestTelemetry.mode1 = pendingControl[1];
-      if (pendingControl[2] !== null) latestTelemetry.mode2 = pendingControl[2];
-    }
-    return {
-      ok: true,
-      queued: true,
-      mode1: pendingControl[1] ?? latestTelemetry?.mode1 ?? 0,
-      mode2: pendingControl[2] ?? latestTelemetry?.mode2 ?? 0,
-      gasOverride: Boolean(latestTelemetry?.alarm)
-    };
-  }
-
-  const ip = setting('esp32_ip');
-  const port = setting('esp32_port') || '80';
-  if (!ip) throw new Error('ESP32 IP is not configured');
-
-  const url = `http://${ip}:${port}/control?lamp=${encodeURIComponent(cleanLamp)}&mode=${encodeURIComponent(normMode)}`;
-  const r = await fetch(url, { signal: AbortSignal.timeout(3000) });
-  if (!r.ok) throw new Error(`ESP32 returned HTTP ${r.status}`);
-  const data = await r.json();
   await poll();
-  return data;
 }
 
 function runDemoTick() {
   const tick = Math.floor(Date.now() / 3000);
   const isNight = tick % 4 !== 0;
-  const led1 = demoModes[1] === 1 ? true : demoModes[1] === 2 ? false : isNight;
-  const led2 = demoModes[2] === 1 ? true : demoModes[2] === 2 ? false : isNight;
   const data = {
     ambient: isNight ? 3280 : 2100,
     ambientPct: isNight ? 20 : 49,
-    fb1: led1 ? 1850 : 2129,
-    fb2: led2 ? 1920 : 2898,
+    fb1: isNight ? 1850 : 2129,
+    fb2: isNight ? 1920 : 2898,
     gas: 778,
     gasPct: 18,
-    led1,
-    led2,
+    led1: isNight,
+    led2: isNight,
     darkness: isNight,
     alarm: false,
     warmup: false,
-    mode1: demoModes[1],
-    mode2: demoModes[2],
     fault1: false,
     fault2: false,
     rssi: -55,
