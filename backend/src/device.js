@@ -7,6 +7,29 @@ const faultSince = new Map();
 let latestTelemetry = null;
 let lastGasAlarm = false;
 let lastIngestAt = 0;
+let relayBusy = false;
+
+export function isPrivateIp(ip) {
+  const s = String(ip || '').trim();
+  return /^(10\.|127\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|localhost$)/i.test(s);
+}
+
+async function relayToCloud(rawPayload) {
+  const url = process.env.CLOUD_INGEST_URL;
+  if (!url || process.env.RENDER || relayBusy) return;
+  relayBusy = true;
+  try {
+    await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(rawPayload),
+      signal: AbortSignal.timeout(4000)
+    });
+  } catch {}
+  finally {
+    relayBusy = false;
+  }
+}
 
 export const setIO = io => { ioRef = io; };
 export const getTelemetry = () => latestTelemetry;
@@ -331,6 +354,9 @@ async function poll() {
   const ip = setting('esp32_ip');
   const port = setting('esp32_port') || '80';
   if (setting('demo_mode') === 'true') return;
+  if (process.env.RENDER && isPrivateIp(ip)) {
+    db.prepare("INSERT OR REPLACE INTO settings(key,value) VALUES('connection_mode','push')").run();
+  }
   if (setting('connection_mode') === 'push') {
     if (lastIngestAt && Date.now() - lastIngestAt > 12000 && setting('device_status') !== 'disconnected') {
       db.prepare("INSERT OR REPLACE INTO settings(key,value) VALUES('device_status','disconnected')").run();
@@ -342,10 +368,12 @@ async function poll() {
   try {
     const r = await fetch(`http://${ip}:${port}/data`, { signal: AbortSignal.timeout(2500) });
     if (!r.ok) throw new Error(`HTTP ${r.status}`);
-    processPayload(await r.json());
+    const raw = await r.json();
+    processPayload(raw);
     db.prepare("INSERT OR REPLACE INTO settings(key,value) VALUES('device_status','connected')").run();
     db.prepare("INSERT OR REPLACE INTO settings(key,value) VALUES('last_data_received',?)").run(new Date().toISOString());
     emit('device-status', { status: 'connected' });
+    relayToCloud(raw);
   } catch (e) {
     db.prepare("INSERT OR REPLACE INTO settings(key,value) VALUES('device_status','disconnected')").run();
     emit('device-status', { status: 'disconnected', error: e.message });

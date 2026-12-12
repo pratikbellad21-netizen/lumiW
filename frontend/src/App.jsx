@@ -348,6 +348,8 @@ function IpConnectBar({ device, refresh, onConnected, compact = false }) {
       setPortInput(port);
       if (saveRes.data?.settings?.device_status === 'connected') {
         setStatusMsg(`Connected & synced with ${ip}:${port}.`);
+      } else if (saveRes.data?.settings?.connection_mode === 'push') {
+        setStatusMsg(`Saved IP ${ip}:${port} in Cloud Push mode — receiving live ESP32/relay updates.`);
       } else {
         try {
           const testRes = await api.post('/esp32/test', { ip, port });
