@@ -218,9 +218,6 @@ function App() {
             >
               {muted ? <VolumeX size={17} /> : <Volume2 size={17} />}
             </button>
-            <button aria-label="Device settings" className="btn secondary" onClick={() => setDeviceOpen(true)}>
-              <Gear size={17} />
-            </button>
           </nav>
         </div>
       </header>
@@ -243,11 +240,7 @@ function App() {
                 complaints={complaints}
                 device={device}
                 telemetry={telemetry}
-                trend={trend}
-                events={events}
-                refresh={() => refresh(true)}
                 onPick={setSelected}
-                onOpenDashboard={() => navigate('/dashboard')}
               />
             }
           />
@@ -262,10 +255,8 @@ function App() {
                 telemetry={telemetry}
                 trend={trend}
                 events={events}
-                refresh={() => refresh(true)}
                 onPick={setSelected}
                 selected={selected}
-                onOpenSettings={() => setDeviceOpen(true)}
                 onReport={() => navigate('/report', { state: { light_id: selected } })}
               />
             }
@@ -273,7 +264,19 @@ function App() {
           <Route path="/report" element={<Report lights={lights} onDone={() => refresh(false)} />} />
           <Route path="/track" element={<Track technicians={technicians} />} />
           <Route path="/track/:id" element={<Track technicians={technicians} />} />
-          <Route path="/admin" element={<Admin stats={stats} technicians={technicians} refresh={() => refresh(false)} />} />
+          <Route
+            path="/admin"
+            element={
+              <Admin
+                stats={stats}
+                technicians={technicians}
+                device={device}
+                refresh={() => refresh(true)}
+                onOpenSettings={() => setDeviceOpen(true)}
+                onOpenDashboard={() => navigate('/dashboard')}
+              />
+            }
+          />
         </Routes>
       </main>
 
@@ -288,7 +291,7 @@ function App() {
       )}
 
       <footer className="shell muted" style={{ fontSize: 12 }}>
-        LumiWatch · Smart Streetlight &amp; Flame Safety Control Center · 2-LED ESP32 Sync ({device.esp32_ip || 'No IP'})
+        LumiWatch · Smart Streetlight &amp; Flame Safety Control Center · 2-LED Live Monitoring
       </footer>
     </>
   );
@@ -504,7 +507,7 @@ function LedSyncPanel({ lights = [], telemetry = null, device = {}, onPick }) {
             </span>
           </div>
           <div className="muted" style={{ fontSize: 12 }}>
-            IP: {telemetry?.ip || device.esp32_ip || '—'} · Signal: {telemetry?.rssi != null ? `${telemetry.rssi} dBm` : '—'} · Up: {formatUptime(telemetry?.uptime)}
+            Mode: {device.demo_mode === 'true' ? 'Demo Simulation' : 'Live Hardware'} · Signal: {telemetry?.rssi != null ? `${telemetry.rssi} dBm` : '—'} · Up: {formatUptime(telemetry?.uptime)}
           </div>
         </div>
 
@@ -645,14 +648,14 @@ function Stat({ label, value, icon }) {
   );
 }
 
-function Home({ stats, lights, complaints, device, telemetry, refresh, onPick, onOpenDashboard }) {
+function Home({ stats, lights, complaints, device, telemetry, onPick }) {
   return (
     <>
       <section className="panel" style={{ padding: '30px 26px', marginTop: 15, background: 'linear-gradient(115deg,#13243a,#172c43 55%,#3c3019)' }}>
         <div className="badge amber">SMART CITY · FLAME SAFETY &amp; 2-LED LIVE SYNC</div>
         <h1>Every street, <span className="amber">brighter</span> and safer.</h1>
         <p className="muted" style={{ maxWidth: 680, lineHeight: 1.7 }}>
-          Connect your ESP32 Wi-Fi IP below to monitor both streetlights, ambient light, flame concentration alerts, and citizen reports in real time.
+          Monitor live streetlights, ambient light, flame concentration alerts, and citizen reports in real time.
         </p>
         <div className="row">
           <Link className="btn" to="/dashboard">Open Dashboard</Link>
@@ -661,7 +664,6 @@ function Home({ stats, lights, complaints, device, telemetry, refresh, onPick, o
         </div>
       </section>
 
-      <IpConnectBar device={device} refresh={refresh} onConnected={onOpenDashboard} />
       <LedSyncPanel lights={lights} telemetry={telemetry} device={device} onPick={onPick} />
 
       <div className="grid" style={{ gridTemplateColumns: 'repeat(auto-fit,minmax(180px,1fr))', marginTop: 12 }}>
@@ -679,7 +681,7 @@ function Home({ stats, lights, complaints, device, telemetry, refresh, onPick, o
   );
 }
 
-function Dashboard({ stats, lights, complaints, device, telemetry, trend, events, refresh, onPick, selected, onOpenSettings, onReport }) {
+function Dashboard({ stats, lights, complaints, device, telemetry, trend, events, onPick, selected, onReport }) {
   const [mode, setMode] = useState('3d');
   const [q, setQ] = useState('');
   const chosen = lights.find(x => x.id === selected);
@@ -691,13 +693,8 @@ function Dashboard({ stats, lights, complaints, device, telemetry, trend, events
           <h1>Live City Dashboard</h1>
           <p className="muted">Real-time 1:1 hardware sync (LED 1 → SL-001, LED 2 → SL-002, Flame Safety).</p>
         </div>
-        <div className="row">
-          <button className="btn secondary" onClick={onOpenSettings}><Gear size={15} /> Advanced Settings</button>
-          <span className="badge">● LIVE MONITORING</span>
-        </div>
+        <span className="badge">● LIVE MONITORING</span>
       </div>
-
-      <IpConnectBar device={device} refresh={refresh} compact />
 
       <LedSyncPanel lights={lights} telemetry={telemetry} device={device} onPick={onPick} />
 
@@ -711,7 +708,7 @@ function Dashboard({ stats, lights, complaints, device, telemetry, trend, events
 
       {device.device_status === 'disconnected' && device.demo_mode !== 'true' && (
         <div className="safety" style={{ marginBottom: 15 }}>
-          ESP32 offline at {device.esp32_ip || 'configured IP'}. Confirm the PC and ESP32 are on the same Wi-Fi network and /data is reachable.
+          Hardware telemetry is currently offline. Administrators can check device connection in the Admin panel.
         </div>
       )}
 
@@ -1061,7 +1058,7 @@ function Track({ technicians = DEFAULT_TECHNICIANS }) {
   );
 }
 
-function Admin({ stats, technicians = DEFAULT_TECHNICIANS, refresh }) {
+function Admin({ stats, technicians = DEFAULT_TECHNICIANS, device = {}, refresh, onOpenSettings, onOpenDashboard }) {
   const [logged, setLogged] = useState(!!localStorage.getItem('lw_token'));
   const [user, setUser] = useState('admin');
   const [pass, setPass] = useState('');
@@ -1076,7 +1073,12 @@ function Admin({ stats, technicians = DEFAULT_TECHNICIANS, refresh }) {
   const [err, setErr] = useState('');
 
   const load = () => api.get('/complaints', filter ? { params: { status: filter } } : {}).then(r => setRows(r.data));
-  useEffect(() => { if (logged) load(); }, [logged, filter]);
+  useEffect(() => {
+    if (logged) {
+      load();
+      refresh();
+    }
+  }, [logged, filter]);
 
   async function login(e) {
     e.preventDefault();
@@ -1085,6 +1087,7 @@ function Admin({ stats, technicians = DEFAULT_TECHNICIANS, refresh }) {
       localStorage.setItem('lw_token', r.data.token);
       setLogged(true);
       setErr('');
+      refresh();
     } catch {
       setErr('Invalid login credentials');
     }
@@ -1140,14 +1143,17 @@ function Admin({ stats, technicians = DEFAULT_TECHNICIANS, refresh }) {
 
   return (
     <>
-      <div className="row" style={{ justifyContent: 'space-between' }}>
-        <div><h1>Admin Panel</h1><p className="muted">Complaint operations, technician dispatch, and city analytics.</p></div>
+      <div className="row" style={{ justifyContent: 'space-between', marginBottom: 14 }}>
+        <div><h1>Admin Panel</h1><p className="muted">Hardware IP settings, complaint operations, technician dispatch, and city analytics.</p></div>
         <div className="row">
+          <button className="btn secondary" onClick={onOpenSettings}><Gear size={15} /> Device Settings</button>
           <button className="btn secondary" onClick={() => setAnalytics(!analytics)}>Analytics</button>
           <button className="btn secondary" onClick={exportCsv}><Download size={15} /> CSV Export</button>
           <button className="btn secondary" onClick={() => { localStorage.removeItem('lw_token'); setLogged(false); }}>Logout</button>
         </div>
       </div>
+
+      <IpConnectBar device={device} refresh={refresh} onConnected={onOpenDashboard} compact />
 
       <div className="grid" style={{ gridTemplateColumns: 'repeat(auto-fit,minmax(150px,1fr))' }}>
         <Stat label="Total reports" value={rows.length} />
