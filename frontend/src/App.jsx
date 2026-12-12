@@ -311,7 +311,21 @@ function IpConnectBar({ device, refresh, onConnected, compact = false }) {
   }, [device.esp32_ip, device.esp32_port]);
 
   const isDemo = device.demo_mode === 'true';
+  const isPush = device.connection_mode === 'push';
   const isConnected = device.device_status === 'connected' && !isDemo;
+
+  async function enablePushMode() {
+    setBusy(true);
+    setErrorMsg('');
+    setStatusMsg('');
+    try {
+      await api.post('/settings', { demo_mode: 'false', connection_mode: 'push' });
+      setStatusMsg('Switched to Cloud Push mode. Waiting for ESP32 POST to /api/esp32/ingest.');
+      await refresh();
+    } finally {
+      setBusy(false);
+    }
+  }
 
   async function handleConnect(e) {
     e.preventDefault();
@@ -378,8 +392,8 @@ function IpConnectBar({ device, refresh, onConnected, compact = false }) {
           {isDemo
             ? '● DEMO SIMULATION'
             : isConnected
-              ? `● LIVE HARDWARE · ${device.esp32_ip}`
-              : `● DISCONNECTED · ${device.esp32_ip || 'No IP'}`}
+              ? `● LIVE HARDWARE · ${isPush ? 'CLOUD PUSH' : device.esp32_ip}`
+              : `● DISCONNECTED · ${isPush ? 'WAITING FOR ESP32 PUSH' : (device.esp32_ip || 'No IP')}`}
         </span>
       </div>
       <form onSubmit={handleConnect} className="row" style={{ alignItems: 'stretch' }}>
@@ -401,6 +415,9 @@ function IpConnectBar({ device, refresh, onConnected, compact = false }) {
         />
         <button className="btn" type="submit" disabled={busy}>
           {busy ? 'Connecting...' : onConnected ? 'Connect & Open Dashboard' : 'Connect & Sync'}
+        </button>
+        <button className="btn secondary" type="button" disabled={busy} onClick={enablePushMode}>
+          Cloud Push Mode
         </button>
         {!isDemo && (
           <button className="btn secondary" type="button" disabled={busy} onClick={enableDemo}>
@@ -1087,7 +1104,9 @@ function Admin({ stats, technicians = DEFAULT_TECHNICIANS, device = {}, telemetr
       setControlMsg(
         r.data?.gasOverride && mode === 'on'
           ? `${label} set to ${mLabel} — flame safety alarm is active, so lights stay OFF.`
-          : `${label} set to ${mLabel}.`
+          : r.data?.queued
+            ? `${label} set to ${mLabel} (syncing to ESP32 on next push).`
+            : `${label} set to ${mLabel}.`
       );
       await refresh();
     } catch (e) {

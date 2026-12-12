@@ -7,6 +7,8 @@ const faultSince = new Map();
 let latestTelemetry = null;
 let lastGasAlarm = false;
 const demoModes = { 1: 0, 2: 0 };
+const pendingControl = { 1: null, 2: null };
+let lastIngestAt = 0;
 
 export const setIO = io => { ioRef = io; };
 export const getTelemetry = () => latestTelemetry;
@@ -332,7 +334,15 @@ export async function testDevice(ip, port = '80') {
 async function poll() {
   const ip = setting('esp32_ip');
   const port = setting('esp32_port') || '80';
-  if (!ip || setting('demo_mode') === 'true' || setting('connection_mode') === 'push') return;
+  if (setting('demo_mode') === 'true') return;
+  if (setting('connection_mode') === 'push') {
+    if (lastIngestAt && Date.now() - lastIngestAt > 12000 && setting('device_status') !== 'disconnected') {
+      db.prepare("INSERT OR REPLACE INTO settings(key,value) VALUES('device_status','disconnected')").run();
+      emit('device-status', { status: 'disconnected', error: 'No recent push from ESP32' });
+    }
+    return;
+  }
+  if (!ip) return;
   try {
     const r = await fetch(`http://${ip}:${port}/data`, { signal: AbortSignal.timeout(2500) });
     if (!r.ok) throw new Error(`HTTP ${r.status}`);
@@ -344,6 +354,34 @@ async function poll() {
     db.prepare("INSERT OR REPLACE INTO settings(key,value) VALUES('device_status','disconnected')").run();
     emit('device-status', { status: 'disconnected', error: e.message });
   }
+}
+
+export function ingestPayload(payload) {
+  const lights = processPayload(payload);
+  lastIngestAt = Date.now();
+  const now = new Date().toISOString();
+  db.prepare("INSERT OR REPLACE INTO settings(key,value) VALUES('demo_mode','false')").run();
+  db.prepare("INSERT OR REPLACE INTO settings(key,value) VALUES('connection_mode','push')").run();
+  db.prepare("INSERT OR REPLACE INTO settings(key,value) VALUES('device_status','connected')").run();
+  db.prepare("INSERT OR REPLACE INTO settings(key,value) VALUES('last_data_received',?)").run(now);
+  if (payload?.ip) {
+    db.prepare("INSERT OR REPLACE INTO settings(key,value) VALUES('esp32_ip',?)").run(String(payload.ip));
+  }
+  emit('device-status', { status: 'connected', mode: 'push' });
+
+  const setMode1 = pendingControl[1] !== null ? pendingControl[1] : -1;
+  const setMode2 = pendingControl[2] !== null ? pendingControl[2] : -1;
+  pendingControl[1] = null;
+  pendingControl[2] = null;
+
+  return { ok: true, processed: lights.length, setMode1, setMode2 };
+}
+
+export function getCommands() {
+  return {
+    mode1: pendingControl[1] !== null ? pendingControl[1] : -1,
+    mode2: pendingControl[2] !== null ? pendingControl[2] : -1
+  };
 }
 
 export function startPolling() {
@@ -369,6 +407,22 @@ export async function controlDevice(lamp, mode) {
     if (cleanLamp === '2' || cleanLamp === 'sl-002' || cleanLamp === 'all') demoModes[2] = modeNum;
     runDemoTick();
     return { ok: true, mode1: demoModes[1], mode2: demoModes[2], gasOverride: false, demo: true };
+  }
+
+  if (setting('connection_mode') === 'push') {
+    if (cleanLamp === '1' || cleanLamp === 'sl-001' || cleanLamp === 'all') pendingControl[1] = modeNum;
+    if (cleanLamp === '2' || cleanLamp === 'sl-002' || cleanLamp === 'all') pendingControl[2] = modeNum;
+    if (latestTelemetry) {
+      if (pendingControl[1] !== null) latestTelemetry.mode1 = pendingControl[1];
+      if (pendingControl[2] !== null) latestTelemetry.mode2 = pendingControl[2];
+    }
+    return {
+      ok: true,
+      queued: true,
+      mode1: pendingControl[1] ?? latestTelemetry?.mode1 ?? 0,
+      mode2: pendingControl[2] ?? latestTelemetry?.mode2 ?? 0,
+      gasOverride: Boolean(latestTelemetry?.alarm)
+    };
   }
 
   const ip = setting('esp32_ip');
